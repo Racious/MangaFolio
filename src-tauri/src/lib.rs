@@ -5,6 +5,7 @@ mod commands;
 mod image_pipeline;
 mod library;
 mod media_source;
+mod reader_pipeline;
 mod sorting;
 #[cfg(windows)]
 mod update_cleanup;

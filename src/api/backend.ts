@@ -26,6 +26,15 @@ export interface RenderRequest {
   viewportW: number;
   viewportH: number;
   fixedScale: number;
+  /** 畫面次序，遞增；後端據此讓舊畫面的預載讓位。 */
+  seq: number;
+  /** 接下來最可能翻到的頁，依優先序，供後端預載。 */
+  ahead: AheadPage[];
+}
+
+export interface AheadPage {
+  index: number;
+  viewportW: number;
 }
 
 /** 開啟指定路徑（資料夾／壓縮檔／單張圖片）。 */

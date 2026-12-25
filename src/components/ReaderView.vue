@@ -23,11 +23,39 @@ interface FlipState {
   back: string;
   reveal: string;
   staticUrl?: string; // 雙頁：不動的另一頁
+  indices: number[];
   urls: string[];
 }
 const flip = ref<FlipState | null>(null);
 const flipTurned = ref(false);
-let pendingTarget = 0;
+/** 尚未落定的翻頁：正在取圖，或特效進行中。 */
+let pendingTurn: { from: number; target: number; session: number } | null = null;
+
+/**
+ * 結束進行中的翻頁。accept 時立即生效：特效中者直接換頁，取圖中者改為即時換頁；
+ * 否則作廢，留在原頁。
+ */
+function settleTurn(accept = true) {
+  const turn = pendingTurn;
+  const pages = flip.value;
+  pendingTurn = null;
+  flip.value = null;
+  flipTurned.value = false;
+  if (!turn) return;
+  if (!pages) reader.cancelPeek();
+  if (!accept || turn.session !== reader.sessionId || turn.from !== reader.index) {
+    // 明示跳頁或已換書：以新的位置為準
+    if (pages) reader.releaseUrls(pages.urls);
+  } else if (pages) {
+    reader.commitWith(turn.target, pages.indices, pages.urls);
+  } else {
+    void reader.goto(turn.target);
+  }
+}
+// 縮放、改視窗、切換版面、工具列翻頁：先落定翻頁，才會以正確的頁碼計算。
+watch(() => reader.renderToken, () => settleTurn(), { flush: "sync" });
+// Home／End、拖曳頁碼等明示跳頁：取代未落定的翻頁。
+watch(() => reader.jumpToken, () => settleTurn(false), { flush: "sync" });
 
 // 僅「雙頁＋翻書」有翻頁動畫（3D 覆蓋層）；單頁與「無」皆即時換頁。
 const useBookFlip = computed(
@@ -38,7 +66,8 @@ const useBookFlip = computed(
 );
 
 async function turn(forward: boolean) {
-  if (!reader.hasBook || flip.value) return;
+  if (!reader.hasBook) return;
+  settleTurn(); // 連按時接續前一次翻頁，不忽略輸入
   // 僅「雙頁＋翻書」有翻頁動畫；單頁與「無」即時換頁。
   // 捲軸歸零交由 watch(reader.index, flush:'post') 在新頁換好後、繪製前統一處理。
   if (!useBookFlip.value) {
@@ -56,7 +85,9 @@ async function turn(forward: boolean) {
   const curView = reader.viewIndices;
   const nextView = reader.indicesForStart(target);
   // 僅完整雙頁跨頁才翻書動畫；封面單頁／末尾單頁等退化為即時換頁。
-  if (curView.length !== 2 || nextView.length !== 2) {
+  // 目前跨頁尚未顯示（快速連翻）時亦同，沒有可翻動的畫面。
+  const shown = curView.every((i) => reader.slots.some((s) => s.index === i));
+  if (curView.length !== 2 || nextView.length !== 2 || !shown) {
     forward ? reader.next() : reader.prev();
     return;
   }
@@ -65,20 +96,21 @@ async function turn(forward: boolean) {
   const rtl = reader.direction === "rtl";
   const side: "left" | "right" = forward === rtl ? "left" : "right";
 
-  let urls: string[];
+  const mine = { from: reader.index, target, session: reader.sessionId };
+  pendingTurn = mine;
+  let urls: string[] | null;
   try {
     urls = await reader.peekUrls(nextView);
   } catch {
-    forward ? reader.next() : reader.prev();
+    if (pendingTurn === mine) settleTurn(); // 改由一般換頁顯示錯誤
+    return;
+  }
+  if (pendingTurn !== mine || !urls) {
+    if (urls) reader.releaseUrls(urls);
     return;
   }
 
-  const curLeft = reader.slots[0]?.url;
-  const curRight = reader.slots[1]?.url ?? curLeft;
-  if (!curLeft || !curRight) {
-    forward ? reader.next() : reader.prev();
-    return;
-  }
+  const [curLeft, curRight] = reader.slots.map((s) => s.url);
   // 目標跨頁的顯示左／右頁（依閱讀方向，與 store 排版一致）。
   const targetRight = rtl ? urls[0] : (urls[1] ?? urls[0]);
   const targetLeft = rtl ? (urls[1] ?? urls[0]) : urls[0];
@@ -93,6 +125,7 @@ async function turn(forward: boolean) {
           back: targetRight,
           reveal: targetLeft,
           staticUrl: curRight,
+          indices: nextView,
           urls,
         }
       : // 右頁往左翻：正面=當前右頁，背面=目標左頁，露出目標右頁，左側不動
@@ -103,26 +136,22 @@ async function turn(forward: boolean) {
           back: targetLeft,
           reveal: targetRight,
           staticUrl: curLeft,
+          indices: nextView,
           urls,
         };
 
   flipTurned.value = false;
-  pendingTarget = target;
   await nextTick();
   requestAnimationFrame(() =>
-    requestAnimationFrame(() => (flipTurned.value = true)),
+    requestAnimationFrame(() => {
+      if (pendingTurn === mine) flipTurned.value = true;
+    }),
   );
 }
 
 function onFlipEnd(e: TransitionEvent) {
   if (e.propertyName !== "transform" || !flip.value) return;
-  reader.commitWith(
-    pendingTarget,
-    reader.indicesForStart(pendingTarget),
-    flip.value.urls,
-  );
-  flip.value = null;
-  flipTurned.value = false;
+  settleTurn();
 }
 
 function onClick(e: MouseEvent) {
@@ -212,6 +241,7 @@ onMounted(() => {
 onUnmounted(() => {
   ro?.disconnect();
   window.removeEventListener("keydown", onKey);
+  settleTurn();
 });
 </script>
 
@@ -245,7 +275,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 3D 翻書覆蓋層 -->
-    <div v-if="flip" class="flip-overlay">
+    <div v-if="flip" :key="flip.indices[0]" class="flip-overlay">
       <div class="flip-stage" :class="{ turned: flipTurned }">
         <!-- 單頁：朝裝訂側基準線收攏（弱透視，偏收縮非擺盪） -->
         <template v-if="flip.single">
