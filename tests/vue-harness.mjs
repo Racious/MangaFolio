@@ -6,7 +6,7 @@ import { createRenderer } from 'vue';
 export function makeRenderer() {
   return createRenderer({
     createElement: type => ({ type, tagName: type.toUpperCase(), props: {}, children: [], parent: null, scrollTop: 0,
-      addEventListener() {}, removeEventListener() {}, get options() { return this.children; },
+      addEventListener() {}, removeEventListener() {}, focus() {}, get options() { return this.children; },
       querySelectorAll() { return []; }, getBoundingClientRect() { return { top: 0, bottom: 800 }; },
       close() { this.open = false; }, show() { this.open = true; this.modal = false; },
       showModal() { this.open = true; this.modal = true; } }),
@@ -37,6 +37,7 @@ export async function compileComponent(directory, name, replacements) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText;
   for (const [from, to] of Object.entries(replacements)) js = js.replaceAll(`"${from}"`, `"${to}"`);
-  await writeFile(`${directory}/${name}.mjs`, js);
-  return (await import(pathToFileURL(`${directory}/${name}.mjs`))).default;
+  const output = `${directory}/${name.split("/").at(-1)}.mjs`;
+  await writeFile(output, js);
+  return (await import(pathToFileURL(output))).default;
 }

@@ -173,19 +173,21 @@ function bumpScale(delta: number) {
 
       <span class="sep"></span>
 
-      <!-- 手動檢查更新（開機亦會靜默背景檢查）。發現新版由 UpdateDialog 彈窗；
-           若已是最新版，僅在此顯示簡短提示，不打斷閱讀。 -->
+      <!-- 手動檢查更新（開機亦會靜默背景檢查）。發現新版或失敗由 UpdateDialog 彈窗；
+           若已是最新版，僅在此顯示簡短提示，不打斷閱讀。
+           檢查中不用 disabled：保留鍵盤焦點，重複點擊由 store 合併。 -->
       <button
         class="btn ghost"
-        :disabled="update.checking"
+        :aria-busy="update.status === 'checking'"
         @click="update.checkForUpdates()"
         title="檢查是否有新版本"
       >
-        {{ update.checking ? "檢查中…" : "檢查更新" }}
+        {{ update.status === "checking" ? "檢查中…" : "檢查更新" }}
       </button>
       <span
-        v-if="update.statusMessage && !update.updateAvailable"
+        v-if="update.statusMessage"
         class="update-hint"
+        role="status"
       >
         {{ update.statusMessage }}
       </span>

@@ -9,10 +9,10 @@ const library = useLibraryStore();
 const dialog = ref<HTMLDialogElement>();
 const paths = ref<string[]>([]), roots = ref<string[]>([]);
 const result = ref<ScanResult | null>(null);
-const scanning = ref(false), selecting = ref(false), applying = ref(false), stopping = ref(false), remember = ref(true);
+const scanning = ref(false), selecting = ref(false), applying = ref(false), forgetting = ref(false), stopping = ref(false), remember = ref(true);
 const error = ref("");
 const selected = computed(() => result.value?.items.filter(i => i.selected) ?? []);
-const busy = computed(() => scanning.value || selecting.value || applying.value);
+const busy = computed(() => scanning.value || selecting.value || applying.value || forgetting.value);
 const types = { folder: "漫畫／圖集", cbz: "ZIP／CBZ", video: "影片" };
 async function scan() {
   if (busy.value || !paths.value.length) return;
@@ -38,16 +38,21 @@ async function stop() {
   try { await cancelScan(); } catch (e) { error.value = String(e); stopping.value = false; }
 }
 async function removeRoot(path: string) {
-  if (busy.value) return;
+  if (busy.value || library.managing || library.importing) return;
+  forgetting.value = true; library.managing = true; error.value = "";
   try {
     await forgetRoot(path); roots.value = roots.value.filter(p => p !== path); paths.value = [...roots.value]; result.value = null;
   } catch (e) { error.value = String(e); }
+  finally { forgetting.value = false; library.managing = false; }
 }
 async function apply() {
-  if (busy.value || !selected.value.length) return;
+  if (busy.value || library.managing || library.importing || !selected.value.length) return;
   applying.value = true; error.value = "";
   try {
-    await library.add(selected.value.map(i => i.path));
+    const adding = library.add(selected.value.map(i => i.path));
+    // add 開始後才設（它在忙碌時不執行），一路保持到記住主目錄完成，中間不留空隙
+    library.managing = true;
+    await adding;
     if (library.error) { error.value = library.error; return; }
     if (props.mode === "roots" && remember.value) {
       try { await rememberRoots(paths.value); }
@@ -55,7 +60,7 @@ async function apply() {
     }
     emit("close");
   } catch (e) { error.value = String(e); }
-  finally { applying.value = false; }
+  finally { applying.value = false; library.managing = false; }
 }
 onMounted(async () => {
   dialog.value?.showModal();
@@ -73,7 +78,7 @@ onMounted(async () => {
       <li v-for="path in roots" :key="path">{{ displayPath(path) }} <button :disabled="busy" @click="removeRoot(path)">忘記此主目錄</button></li>
     </ul>
     <p v-if="mode === 'rescan' && !paths.length">尚未記住主目錄。請使用「加入主目錄」並勾選記住路徑。</p>
-    <p v-if="busy" role="status">{{ selecting ? '請在系統視窗選擇來源…' : scanning ? (stopping ? '正在停止掃描…' : '正在掃描來源…') : `正在匯入 ${library.importProgress.completed}／${library.importProgress.total}…` }}</p>
+    <p v-if="busy" role="status">{{ forgetting ? '正在忘記主目錄…' : selecting ? '請在系統視窗選擇來源…' : scanning ? (stopping ? '正在停止掃描…' : '正在掃描來源…') : `正在匯入 ${library.importProgress.completed}／${library.importProgress.total}…` }}</p>
     <button v-if="scanning" :disabled="stopping" @click="stop">取消掃描</button>
     <button v-if="applying" :disabled="library.importCanceled" @click="library.cancelImport">取消剩餘匯入</button>
     <template v-if="result">

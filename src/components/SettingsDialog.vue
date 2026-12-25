@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, computed } from "vue";
-import { PhX, PhPaintBrush, PhFolderNotchOpen, PhTag, PhDatabase, PhQuestion } from "@phosphor-icons/vue";
+import { PhX, PhPaintBrush, PhFolderNotchOpen, PhTag, PhDatabase, PhQuestion, PhArrowsClockwise } from "@phosphor-icons/vue";
 import AppearanceSettings from "./AppearanceSettings.vue";
 import TagManager from "./TagManager.vue";
 import BackupPanel from "./BackupPanel.vue";
@@ -9,15 +9,18 @@ import { listRoots, forgetRoot } from "../api/media";
 import { useLibraryStore } from "../stores/library";
 import { useReaderStore } from "../stores/reader";
 import { useBackupStore } from "../stores/backup";
+import { useUpdateStore } from "../stores/update";
 import { displayPath } from "../lib/library";
 const emit = defineEmits<{ close: []; import: [mode: "roots" | "rescan"] }>();
 const library = useLibraryStore(), reader = useReaderStore();
 const backup = useBackupStore();
+const update = useUpdateStore();
 const sections = [
   { id: "appearance", title: "外觀與閱讀", icon: PhPaintBrush },
   { id: "sources", title: "書庫來源", icon: PhFolderNotchOpen },
   { id: "tags", title: "類別與標籤", icon: PhTag },
   { id: "backup", title: "資料與備份", icon: PhDatabase },
+  { id: "update", title: "版本與更新", icon: PhArrowsClockwise },
   { id: "help", title: "使用說明", icon: PhQuestion },
 ];
 const section = ref("appearance"), dialog = ref<HTMLDialogElement>();
@@ -34,12 +37,13 @@ async function loadRoots() {
 }
 async function forget(path: string) {
   if (busy.value) return;
-  pending.value = true; error.value = "";
+  // 同時設共用狀態，讓更新安裝與關閉視窗看得到這次寫入
+  pending.value = true; library.managing = true; error.value = "";
   try { await forgetRoot(path); roots.value = roots.value.filter(root => root !== path); library.notifySuccess("已忘記主目錄，現有作品與原始檔案保留。"); }
   catch (e) { error.value = `無法忘記主目錄：${e}`; }
-  finally { pending.value = false; }
+  finally { pending.value = false; library.managing = false; }
 }
-function select(id: string) { if (busy.value) return; section.value = id; if (id === "sources") void loadRoots(); }
+function select(id: string) { if (busy.value) return; section.value = id; if (id === "sources") void loadRoots(); if (id === "update" && !update.currentVersion) void update.loadCurrentVersion().catch(() => {}); }
 function close() { if (!busy.value) emit("close"); }
 function importSources(mode: "roots" | "rescan") { if (!busy.value) emit("import", mode); }
 onMounted(() => { previousFocus = document.activeElement as HTMLElement | null; dialog.value?.showModal(); });
@@ -69,6 +73,13 @@ onBeforeUnmount(() => {
         </section>
         <section v-else-if="section === 'tags'"><h2>類別與標籤</h2><p>先建立共用標籤，再回到書庫的「管理作品」，勾選作品並按「批次加入標籤」。</p><TagManager :expanded="true" /></section>
         <section v-else-if="section === 'backup'"><h2>資料與備份</h2><p>備份包含收藏、閱讀資料與自訂封面；原始媒體檔案另行保管。</p><BackupPanel /></section>
+        <section v-else-if="section === 'update'">
+          <h2>版本與更新</h2><p>目前版本：{{ update.currentVersion ? `v${update.currentVersion}` : "無法取得" }}</p>
+          <!-- 檢查中不用 disabled：保留鍵盤焦點，重複點擊由 store 合併 -->
+          <div class="source-actions"><button class="primary" :aria-busy="update.status === 'checking'" @click="update.checkForUpdates()">檢查更新</button></div>
+          <p v-if="update.statusMessage" role="status">{{ update.statusMessage }}</p>
+          <p>啟動時會自動檢查，發現新版只會提醒，由您決定是否更新。先前選擇「不再提醒」的版本，也能在這裡重新查看。</p>
+        </section>
         <section v-else><h2>使用說明</h2><p>點封面閱讀或使用預設播放器開啟影片；點作品名稱查看資訊、編輯及替換封面。</p><LibraryGuide embedded /><button @click="close">回到書庫操作</button><p>本機私人收藏 · 無需帳號</p></section>
       </div>
     </div>

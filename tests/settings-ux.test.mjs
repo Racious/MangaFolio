@@ -15,13 +15,16 @@ test("settings keeps source errors recoverable, guards pending work and restores
       import { reactive } from 'vue';
       export const library = reactive({ favoritePending: new Set(), query:'保留搜尋', selectedIds:[2], notifySuccess:()=>{} });
       export const backup = reactive({pending:false}), options={fails:true}, calls=[];
+      export const update = reactive({ status:'idle', statusMessage:'', currentVersion:'', checks:0,
+        loadCurrentVersion: async()=>{ update.currentVersion='0.3.2'; }, checkForUpdates: async()=>{ update.checks++; } });
+      export const useUpdateStore=()=>update;
       export const useLibraryStore=()=>library, useReaderStore=()=>({}), useBackupStore=()=>backup;
       export const listRoots=async()=>['D:/Comic/2026'];
       export const forgetRoot=async path=>{if(options.fails)throw Error('來源暫時離線');calls.push(path);};
       export const displayPath=path=>path;
       export default {render:()=>null};
     `);
-    const replacements = Object.fromEntries(["../stores/library", "../stores/reader", "../stores/backup", "../api/media", "../lib/library", "./AppearanceSettings.vue", "./TagManager.vue", "./BackupPanel.vue", "./LibraryGuide.vue"].map(path => [path, "./stubs.mjs"]));
+    const replacements = Object.fromEntries(["../stores/library", "../stores/reader", "../stores/backup", "../stores/update", "../api/media", "../lib/library", "./AppearanceSettings.vue", "./TagManager.vue", "./BackupPanel.vue", "./LibraryGuide.vue"].map(path => [path, "./stubs.mjs"]));
     await compileComponent(directory, "LibraryGuide", {});
     replacements["./LibraryGuide.vue"] = "./LibraryGuide.mjs";
     const Settings = await compileComponent(directory, "SettingsDialog", replacements);
@@ -42,6 +45,14 @@ test("settings keeps source errors recoverable, guards pending work and restores
     assert.equal(close.props.disabled, true);
     find(root, node => node.type === "dialog").props.onCancel({preventDefault(){}}); assert.equal(closes, 0);
     stubs.backup.pending=false; await settle(); close.props.onClick(); assert.equal(closes, 1);
+    button("版本與更新").props.onClick(); await settle();
+    assert.match(textContent(root), /目前版本：v0\.3\.2/);
+    assert.equal(stubs.update.checks, 0, "opening the section must not check by itself");
+    button("檢查更新").props.onClick(); assert.equal(stubs.update.checks, 1);
+    Object.assign(stubs.update, { status: "checking", statusMessage: "檢查更新中…" }); await settle();
+    assert.ok(!button("檢查更新").props.disabled, "keeps keyboard focus while checking");
+    assert.match(textContent(find(root, node => node.props?.role === "status")), /檢查更新中/);
+    assert.equal(close.props.disabled, false, "checking must not lock settings");
     button("使用說明").props.onClick(); await settle(); assert.equal(closes, 1, "mounting help must not close settings");
     assert.ok(find(root, node => node.type === "button" && textContent(node).includes("開始教學")));
     assert.equal(stubs.library.query, "保留搜尋"); assert.deepEqual(stubs.library.selectedIds, [2]);

@@ -18,7 +18,8 @@ const library = useLibraryStore();
 const backup = useBackupStore();
 let backupTimer: ReturnType<typeof setInterval> | undefined;
 function maintainBackup() {
-  if (!library.managing && !library.importing && !reader.loading)
+  // 更新安裝會直接結束程式，準備與安裝期間不啟動排程備份；失敗後於下次排程恢復。
+  if (!library.managing && !library.importing && !reader.loading && !update.installing)
     void backup.maintain();
 }
 const reader = useReaderStore();

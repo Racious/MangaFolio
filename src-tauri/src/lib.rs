@@ -6,6 +6,8 @@ mod image_pipeline;
 mod library;
 mod media_source;
 mod sorting;
+#[cfg(windows)]
+mod update_cleanup;
 
 use commands::AppState;
 use tauri::Manager;
@@ -71,6 +73,11 @@ pub fn run() {
             let directory = app.path().app_data_dir()?;
             let library = library::Library::open(&directory).map_err(std::io::Error::other)?;
             app.manage(library);
+            // 背景清理過期的更新暫存；不阻塞啟動，執行緒建不起來就等下次啟動。
+            #[cfg(windows)]
+            let _ = std::thread::Builder::new()
+                .name("update-cleanup".into())
+                .spawn(update_cleanup::run);
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 if let Err(error) = set_windows_icons(&window) {
