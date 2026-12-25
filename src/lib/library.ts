@@ -42,6 +42,8 @@ export function filterBooks(
         )),
   );
 }
+/** 書名、系列與集數共用的比較；比較器建立成本高，只建一次。 */
+export const compareText = new Intl.Collator("zh-TW", { numeric: true }).compare;
 export function sortBooks(
   books: LibraryBook[],
   sort: "recent" | "title" | "series",
@@ -50,13 +52,13 @@ export function sortBooks(
   if (sort === "series")
     sorted.sort(
       (a, b) =>
-        a.series.localeCompare(b.series, "zh-TW", { numeric: true }) ||
-        a.volume.localeCompare(b.volume, "zh-TW", { numeric: true }) ||
-        a.title.localeCompare(b.title, "zh-TW", { numeric: true }),
+        compareText(a.series, b.series) ||
+        compareText(a.volume, b.volume) ||
+        compareText(a.title, b.title),
     );
   else if (sort === "title")
     sorted.sort((a, b) =>
-      a.title.localeCompare(b.title, "zh-TW", { numeric: true }),
+      compareText(a.title, b.title),
     );
   else
     sorted.sort(

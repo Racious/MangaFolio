@@ -16,6 +16,7 @@ try {
     export const openVideo = (...args) => videoHandler(...args);
     export let listHandler; export const configureList = fn => listHandler=fn;
     export const listLibrary = async () => listHandler ? listHandler() : []; export let importHandler; export const configureImport = fn => importHandler=fn; export const importBookResult = (...args) => importHandler(...args); export const listTags = async () => [];
+    export let checkHandler; export const configureCheck = fn => checkHandler=fn; export const checkLibrarySources = async (...args) => checkHandler ? checkHandler(...args) : [];
     export let loadHandler,saveHandler; export const configureLoad=fn=>loadHandler=fn; export const configureSave=fn=>saveHandler=fn; export const saveProgress = async (...args) => saveHandler?.(...args); export const openPath = async () => {};
     export let renderHandler; export const configureRender = fn => renderHandler=fn;
     export const openLibraryBook = async (...args) => loadHandler?.(...args); export const openBookmark = async (...args) => loadHandler?.(...args); export const renderPageUrl = async () => renderHandler ? renderHandler() : '';`,
@@ -67,7 +68,7 @@ try {
   const { useReaderStore } = await import(
     pathToFileURL(`${directory}/reader.mjs`)
   );
-  const { configure, configureImport, configureLoad, configureSave, configureList, configureRender, configureVideo } = await import(
+  const { configure, configureImport, configureLoad, configureSave, configureList, configureCheck, configureRender, configureVideo } = await import(
     pathToFileURL(`${directory}/ipc.mjs`)
   );
   function setup() {
@@ -117,6 +118,40 @@ try {
     assert.deepEqual(library.visibleBooks, []);
     assert.equal(lists, 3);
     configureList(undefined);
+  });
+  test("a failed open confirms an unchecked source before calling it missing", async () => {
+    for (const [answer, missing] of [[false, 1], [true, null], [null, null], ["offline", null]]) {
+      const { library, reader } = setup();
+      configureList(async () => [{ id: 1, path: "C:/a.zip", title: "A", available: false, sourcePending: true, tags: [] }]);
+      library.books = [{ id: 1, path: "C:/a.zip", title: "A", available: false, tags: [] }]; // 上次確認為遺失
+      let release; const gate = new Promise((resolve) => { release = resolve; });
+      configureCheck(async (ids) => {
+        await gate;
+        if (answer === "offline") throw new Error("offline");
+        return ids.map((id) => ({ id, path: "C:/a.zip", available: answer }));
+      });
+      configureLoad(async () => { throw new Error("開啟失敗"); });
+      assert.equal(await reader.openBook(1), false);
+      assert.deepEqual([reader.loading, reader.missingBookId, reader.error], [false, null, "Error: 開啟失敗"], "a slow check never holds the reader");
+      release(); await new Promise((resolve) => setTimeout(resolve));
+      assert.equal(reader.missingBookId, missing);
+      assert.equal(/前往「來源失效」/.test(reader.error), missing === 1);
+      assert.equal(library.books[0].available, answer !== false);
+      assert.equal(library.books[0].sourcePending, typeof answer !== "boolean");
+    }
+    // 等待確認時又開了另一本，即使錯誤文字相同也不得套到新的那本
+    const { library, reader } = setup(); const answers = [];
+    configureList(async () => [1, 2].map((id) => ({ id, path: `C:/${id}.zip`, title: "A", available: false, sourcePending: true, tags: [] })));
+    configureCheck((ids) => new Promise((resolve) => answers.push(() => resolve(ids.map((id) => ({ id, path: `C:/${id}.zip`, available: id !== 1 }))))));
+    await reader.openBook(1); await reader.openBook(2);
+    for (const answer of answers) answer();
+    await new Promise((resolve) => setTimeout(resolve));
+    assert.equal(library.isMissing(1), true); assert.equal(reader.missingBookId, null); assert.equal(reader.error, "Error: 開啟失敗");
+    // 重新整理本身失敗：沒有新的結果，不引導重連
+    const stale = setup(); stale.library.books = [{ id: 1, path: "C:/a.zip", title: "A", available: false, tags: [] }];
+    configureList(async () => { throw new Error("list failed"); });
+    await stale.reader.openBook(1); assert.equal(stale.reader.missingBookId, null);
+    configureList(undefined); configureCheck(undefined);
   });
   test("unrelated errors and the next successful open clear stale missing-source recovery", async () => {
     const { reader } = setup();

@@ -20,6 +20,9 @@ pub use safety::*;
 #[path = "library_media.rs"]
 mod media;
 pub use media::*;
+#[path = "library_availability.rs"]
+mod availability;
+pub use availability::*;
 #[path = "library_covers.rs"]
 mod covers;
 pub use covers::*;
@@ -88,6 +91,9 @@ pub struct LibraryBook {
     pub last_read_at: Option<i64>,
     pub preferences: ReaderPreferences,
     pub available: bool,
+    /// 尚未確認來源，此時 `available` 無意義；只出現在書目清單，備份與單筆讀取不含此欄。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_pending: bool,
     #[serde(default)]
     pub source_title: String,
     #[serde(default)]
@@ -117,6 +123,17 @@ pub(crate) fn now() -> i64 {
         .as_millis() as i64
 }
 fn row_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryBook> {
+    row_unchecked(row).map(LibraryBook::checked)
+}
+impl LibraryBook {
+    fn checked(mut self) -> Self {
+        self.available = Path::new(&self.path).exists();
+        self.source_pending = false;
+        self
+    }
+}
+/// 只讀資料庫，不碰來源檔案。
+fn row_unchecked(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryBook> {
     let path: String = row.get(1)?;
     let preferences: String = row.get(9)?;
     let preferences = serde_json::from_str(&preferences).map_err(|e| {
@@ -132,7 +149,8 @@ fn row_book(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryBook> {
     })?;
     Ok(LibraryBook {
         id: row.get(0)?,
-        available: Path::new(&path).exists(),
+        available: false,
+        source_pending: true,
         path,
         title: if custom_title.is_empty() {
             source_title.clone()
@@ -280,13 +298,20 @@ impl Library {
     }
 
     pub fn list(&self) -> Result<Vec<LibraryBook>, String> {
+        // 先放開資料庫再檢查來源，慢速磁碟不會擋住其他操作。
+        let books = self.list_unchecked()?;
+        Ok(books.into_iter().map(LibraryBook::checked).collect())
+    }
+
+    /// 書目清單，來源狀態留待 `check_sources` 分批確認。
+    pub fn list_unchecked(&self) -> Result<Vec<LibraryBook>, String> {
         let connection = self.connection.lock().map_err(db_error)?;
         let mut query = connection
             .prepare(&format!(
                 "SELECT {COLUMNS} FROM books ORDER BY last_read_at DESC, id DESC"
             ))
             .map_err(db_error)?;
-        let rows = query.query_map([], row_book).map_err(db_error)?;
+        let rows = query.query_map([], row_unchecked).map_err(db_error)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(db_error)
     }
 
@@ -963,8 +988,11 @@ pub fn resume_index(saved: &LibraryBook, pages: &[String]) -> usize {
 }
 
 #[tauri::command]
-pub fn list_library(library: State<Library>) -> Result<Vec<LibraryBook>, String> {
-    library.list()
+pub async fn list_library(app: tauri::AppHandle) -> Result<Vec<LibraryBook>, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<Library>().list_unchecked())
+        .await
+        .map_err(db_error)?
 }
 
 #[tauri::command]

@@ -92,6 +92,7 @@ pub fn run() {
             commands::open_library_book,
             commands::open_bookmark,
             library::list_library,
+            library::check_library_sources,
             library::import_book,
             library::set_favorite,
             library::save_reading_progress,

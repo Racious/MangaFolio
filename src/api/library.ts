@@ -37,7 +37,10 @@ export interface LibraryBook extends BookDetails {
   lastPageName: string | null;
   lastReadAt: number | null;
   preferences: ReaderPreferences;
+  /** `sourcePending` 為真時是上次已知或預設值，尚未確認。 */
   available: boolean;
+  /** 書目先回傳，來源稍後分批確認。 */
+  sourcePending?: boolean;
 }
 
 export interface ReadingProgress {
@@ -48,6 +51,15 @@ export interface ReadingProgress {
 }
 
 export const listLibrary = () => invoke<LibraryBook[]>("list_library");
+export interface SourceStatus {
+  id: number;
+  path: string;
+  /** null：這次查不出結果（權限不足、路徑無效等），不代表遺失。 */
+  available: boolean | null;
+}
+/** 確認既有書目的來源是否存在；單批最多 64 筆。 */
+export const checkLibrarySources = (ids: number[]) =>
+  invoke<SourceStatus[]>("check_library_sources", { ids });
 export const importBook = (path: string) =>
   invoke<LibraryBook>("import_book", { path });
 export const setFavorite = (id: number, favorite: boolean) =>

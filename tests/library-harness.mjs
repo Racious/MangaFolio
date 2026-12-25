@@ -7,10 +7,11 @@ import { createPinia, setActivePinia } from "pinia";
 export async function createLibraryHarness() {
   const directory = await mkdtemp(new URL("../.library-test-", import.meta.url));
   await writeFile(`${directory}/ipc.mjs`, `
-    export const options = { videoError: null, list: async () => [] };
+    export const options = { videoError: null, list: async () => [], check: async () => [] };
     export const calls = [];
     export const openVideo = async id => { calls.push(id); if (options.videoError) throw Error(options.videoError); };
     export const listLibrary = () => options.list(), listTags = async () => [];
+    export const checkLibrarySources = ids => options.check(ids);
     export const setFavorite = async () => {}, importBookResult = async () => {};
     export const reader = { flushProgress: async () => {}, loading: false, favoritePending: false, error: '', missingBookId: null };
     export const useReaderStore = () => reader;

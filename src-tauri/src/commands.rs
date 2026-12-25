@@ -603,4 +603,86 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn archive_sessions_share_one_parse_across_preload_and_release_the_old_book() {
+        use crate::archive::zip::parses;
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let root = std::env::temp_dir().join(format!(
+            "mangafolio-archive-session-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let color = |tag: u8, page: u8| image::Rgb([tag, page, 7]);
+        for (name, tag) in [("a.cbz", 10), ("b.cbz", 200)] {
+            let mut zip = ::zip::ZipWriter::new(std::fs::File::create(root.join(name)).unwrap());
+            for page in 0..12u8 {
+                let mut png = std::io::Cursor::new(Vec::new());
+                image::RgbImage::from_pixel(3, 3, color(tag, page))
+                    .write_to(&mut png, image::ImageFormat::Png)
+                    .unwrap();
+                zip.start_file(format!("{page}.png"), ::zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(&png.into_inner()).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        std::fs::write(root.join("bad.cbz"), b"broken").unwrap();
+        let library = Library::open(&root.join("data")).unwrap();
+        let state = AppState::default();
+        let open = |name: &str| {
+            open_source(root.join(name).to_str().unwrap(), true, None, &state, &library)
+        };
+        let pixel = |session: u64, page: usize| {
+            get_or_decode(&state.book, &state.decode, session, page)
+                .map(|img| img.to_rgb8().get_pixel(1, 1).to_owned())
+        };
+        let parsed = |name: &str| parses::count(&root.join(name));
+
+        let first = open("a.cbz").unwrap();
+        let old = Arc::downgrade(&state.book.lock().unwrap().as_ref().unwrap().1);
+        let job = RenderRequest {
+            session_id: first.session_id,
+            index: 0,
+            mode: "original".into(),
+            viewport_w: 3,
+            viewport_h: 3,
+            fixed_scale: 1.0,
+        };
+        let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        state
+            .preload_tx
+            .lock()
+            .unwrap()
+            .send(PreloadJob { generation, req: job.clone() })
+            .unwrap();
+        for page in (0..12).chain((0..12).rev()) {
+            assert_eq!(pixel(first.session_id, page).unwrap(), color(10, page as u8));
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !(1..=4).all(|p| state.render.lock().unwrap().contains(&job.key_for(p))) {
+            assert!(Instant::now() < deadline, "preload never finished");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(parsed("a.cbz"), 1);
+
+        // 開書失敗：目前的書照常可讀
+        assert!(open("bad.cbz").is_err());
+        assert_eq!(pixel(first.session_id, 5).unwrap(), color(10, 5));
+
+        let second = open("b.cbz").unwrap();
+        assert!(pixel(first.session_id, 3).is_err());
+        assert_eq!(pixel(second.session_id, 3).unwrap(), color(200, 3));
+        while old.upgrade().is_some() {
+            assert!(Instant::now() < deadline, "the previous book is still held");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!((parsed("a.cbz"), parsed("b.cbz")), (1, 1));
+        open("a.cbz").unwrap();
+        assert_eq!(parsed("a.cbz"), 2);
+        drop(library);
+        drop(state);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

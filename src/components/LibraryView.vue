@@ -373,7 +373,7 @@ const resultLabels = {
                 ? library.favoriteCount
                 : filter.id === "recent"
                   ? library.recentCount
-                  : mediaBooks.filter((b) => !b.available).length
+                  : `${mediaBooks.filter((b) => !b.available).length}${library.checkingSources ? "…" : ""}`
           }}</span>
         </button>
       </nav>
@@ -644,6 +644,13 @@ const resultLabels = {
       <p v-if="library.filter === 'missing'" class="notice">
         來源可能暫時離線或已移動。資料會保留；進入管理、選取一本後重新指定同一本漫畫來源。
       </p>
+      <p v-if="library.checkingSources && library.filter === 'missing'" class="notice" role="status">
+        正在確認來源，清單會陸續更新…
+      </p>
+      <p v-else-if="!library.checkingSources && library.pendingSources" class="notice" role="status">
+        有 {{ library.pendingSources }} 筆來源尚未確認，不代表已遺失。
+        <button @click="library.checkSources()">重新確認</button>
+      </p>
       <p v-if="library.loading" class="status" role="status">正在載入書庫…</p>
       <section v-else-if="!library.books.length" class="empty">
         <h2>把第一筆作品加入收藏</h2>
@@ -653,7 +660,7 @@ const resultLabels = {
         </button>
       </section>
       <section v-else-if="!sortedBooks.length" class="empty">
-        <h2>沒有符合搜尋與篩選的書籍</h2>
+        <h2>{{ library.filter === "missing" && library.checkingSources ? "目前尚未發現失效的來源" : "沒有符合搜尋與篩選的書籍" }}</h2>
         <p>試試其他關鍵字或清除條件。</p>
         <button @click="clearFilters">清除搜尋與篩選</button>
       </section>

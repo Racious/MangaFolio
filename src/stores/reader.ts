@@ -20,6 +20,8 @@ import {
 
 let progressTimer: ReturnType<typeof setTimeout> | undefined;
 let saving: Promise<void> = Promise.resolve();
+/** 開書次序，用來忽略前一次開書較晚回來的來源確認。 */
+let openAttempt = 0;
 
 /** 閱讀方向：rtl = 右開（日漫慣用），ltr = 左開。 */
 export type Direction = "rtl" | "ltr";
@@ -168,6 +170,7 @@ export const useReaderStore = defineStore("reader", {
 
     async loadBook(load: () => Promise<BookInfo>, requestedId?: number) {
       if (this.loading) return false;
+      const attempt = ++openAttempt;
       this.loading = true;
       this.error = "";
       this.missingBookId = null;
@@ -193,10 +196,16 @@ export const useReaderStore = defineStore("reader", {
         this.error = message;
         if (sourceAttempted && requestedId !== undefined) {
           const library = useLibraryStore();
-          await library.refresh();
-          if (this.error === message && library.books.find(book => book.id === requestedId)?.available === false) {
-            this.missingBookId = requestedId;
-            this.error += "。請前往「來源失效」，進入管理並選取這本書，重新指定同一本漫畫來源。";
+          if (await library.refresh()) {
+            // 只有這次確認過確實遺失才引導重連；期間又開了別本就不再補充
+            const explain = () => {
+              if (attempt !== openAttempt || this.error !== message || !library.isMissing(requestedId)) return;
+              this.missingBookId = requestedId;
+              this.error += "。請前往「來源失效」，進入管理並選取這本書，重新指定同一本漫畫來源。";
+            };
+            explain();
+            // 慢速來源在背景確認，不佔住「開啟中」
+            void library.confirmSource(requestedId).then(explain);
           }
         }
         return false;

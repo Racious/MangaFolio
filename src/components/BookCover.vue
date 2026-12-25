@@ -7,7 +7,9 @@ let disposed = false,
   generation = 0;
 watch(
   () => [props.id, props.available, props.revision] as const,
-  () => {
+  (current, previous) => {
+    // 只是確認為離線：保留已載入的封面，不重新讀取
+    if (previous && current[0] === previous[0] && !current[1] && current[2] === previous[2]) return;
     const token = ++generation;
     if (cover.value) URL.revokeObjectURL(cover.value);
     cover.value = null;

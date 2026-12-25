@@ -152,7 +152,7 @@ async function changeCover() {
       <dd>{{ book.tags.map((t) => t.name).join("、") || "無標籤" }}</dd>
       <dt>來源</dt>
       <dd>
-        {{ book.available ? "可存取" : "來源失效；資料保留"
+        {{ book.sourcePending ? (library.checkingSources ? "正在確認來源…" : "尚未確認來源") : book.available ? "可存取" : "來源失效；資料保留"
         }}<div class="source-location"><span class="path">{{ displayPath(book.path) }}</span><button class="source-button" :disabled="busy" aria-label="在檔案總管中顯示" title="在檔案總管中顯示" @click="showSource"><PhFolderNotchOpen :size="20" aria-hidden="true" /></button></div>
         <p v-if="sourceError" class="source-error" role="alert">{{ sourceError }}</p>
       </dd>

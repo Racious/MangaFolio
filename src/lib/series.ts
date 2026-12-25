@@ -1,5 +1,5 @@
 import type { LibraryBook } from "../api/library";
-import { progressPercent } from "./library.ts";
+import { compareText, progressPercent } from "./library.ts";
 export const seriesKey = (name: string) => name.trim().toLowerCase();
 export interface SeriesGroup {
   key: string;
@@ -50,7 +50,7 @@ export function groupSeries(books: LibraryBook[]): SeriesGroup[] {
           )[0],
       };
     })
-    .sort((a, b) => a.name.localeCompare(b.name, "zh-TW", { numeric: true }));
+    .sort((a, b) => compareText(a.name, b.name));
 }
 export function numericVolume(value: string): number | null {
   const text = value.trim().normalize("NFKC");
@@ -65,8 +65,8 @@ export function sortVolumes(books: LibraryBook[]): LibraryBook[] {
     if (av !== null && bv !== null && av !== bv) return av - bv;
     if ((av === null) !== (bv === null)) return av === null ? 1 : -1;
     return (
-      a.volume.localeCompare(b.volume, "zh-TW", { numeric: true }) ||
-      a.title.localeCompare(b.title, "zh-TW", { numeric: true }) ||
+      compareText(a.volume, b.volume) ||
+      compareText(a.title, b.title) ||
       a.id - b.id
     );
   });
